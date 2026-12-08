@@ -767,7 +767,7 @@ class RecoveryMixin:
                    '--label', 'odooupgrader.job=' + self.job.id,
                    '--label', 'odooupgrader.attempt=' + self.attempt['id'],
                    '--network', self.network, '--user', f'{os.getuid()}:{os.getgid()}',
-                   '--env', 'HOME=/tmp', '--volume', f'{Path(filestore).parents[1]}:/tmp/ou',
+                   '--env', 'HOME=/tmp', '--env', 'USER=odoo', '--volume', f'{Path(filestore).parents[1]}:/tmp/ou',
                    '--entrypoint', 'odoo', image, '-d', database, '--db_host', self.db_container,
                    '--db_user', 'odoo', '--db_password', 'odoo', '--data-dir=/tmp/ou',
                    '--stop-after-init', '--no-http', '--max-cron-threads=0', '--load=base,web']
@@ -1112,7 +1112,7 @@ USER odoo
         self.job.save()
         command = ['docker', 'run', '--name', name, '--label', 'odooupgrader.job=' + self.job.id,
             '--label', 'odooupgrader.attempt=' + self.attempt['id'], '--network', self.network,
-            '--user', f'{os.getuid()}:{os.getgid()}', '--env', 'HOME=/tmp',
+            '--user', f'{os.getuid()}:{os.getgid()}', '--env', 'HOME=/tmp', '--env', 'USER=odoo',
             '--volume', self.data_dir + ':/tmp/ou',
             '--entrypoint', 'odoo', image_id, '-d', 'database', '--db_host', self.db_container,
             '--db_user', 'odoo', '--db_password', 'odoo', '--data-dir=/tmp/ou',

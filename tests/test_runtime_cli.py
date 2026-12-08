@@ -103,6 +103,8 @@ def test_registry_probe_has_no_upgrade_and_is_owned(upgrader):
     assert '--update' not in ' '.join(command)
     assert 'openupgrade_framework' not in ' '.join(command)
     assert 'odooupgrader.job=' + upgrader.job.id in command
+    # Old images (Odoo <=14) crash in getpass.getuser() when the host uid has no passwd entry.
+    assert 'USER=odoo' in command
 
 
 @pytest.mark.parametrize('log', ['ERROR failed', 'Some modules are not loaded', 'inconsistent states', 'Running upgrade'])
