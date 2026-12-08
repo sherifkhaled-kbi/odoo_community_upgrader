@@ -16,6 +16,115 @@ The existing invocation remains valid and waits synchronously:
 odooupgrader --source /srv/backups/test-backup.zip --version 19.0 --postgres-version auto
 ```
 
+## How to use: common cases
+
+Use the same absolute `--jobs-dir` for every command. The examples use `/opt/odooupgrader-jobs`; every run prints a job UUID that the later commands need.
+
+### Case 1: Plain upgrade of a backup
+
+Upgrade a backup ZIP, or a custom-format `.dump`, to a newer major version. Odoo is upgraded one major version at a time (17 to 19 goes through 18).
+
+```bash
+odooupgrader --source /opt/odoo17_backup.zip --source-version 17.0 --version 19.0 \
+  --postgres-version auto --jobs-dir /opt/odooupgrader-jobs
+```
+
+The result is printed at the end as `.../output/upgraded.zip`. `--source-version` builds the first migration image before restoring, so it fails early on a wrong version. `--postgres-version auto` picks a PostgreSQL image compatible with the dump.
+
+### Case 2: A custom-format dump with a separate filestore
+
+A `.dump` file contains only the database. Supply the matching filestore folder:
+
+```bash
+odooupgrader --source /opt/db.dump --filestore /opt/filestore --version 18.0 \
+  --postgres-version auto --jobs-dir /opt/odooupgrader-jobs
+```
+
+### Case 3: Database with custom addons
+
+```bash
+odooupgrader --source /opt/odoo17_backup.zip --source-version 17.0 --version 18.0 \
+  --extra-addons /opt/custom_addons --postgres-version auto --jobs-dir /opt/odooupgrader-jobs
+```
+
+`--extra-addons` accepts a folder, a ZIP or a URL. The addons must be compatible with **every** intermediate version.
+
+Python packages are added like this:
+1. Put a `requirements.txt` at the root of the addons folder (next to the addon folders), one package per line.
+2. List every third-party package that an addon's `__manifest__.py` declares under `external_dependencies` / `python`.
+3. Do **not** list standard-library modules such as `ftplib` or `json`. They need no install, and pip fails on them.
+
+Before any work starts, the upgrader checks that every declared package is listed. If one is missing, it stops with `DEPENDENCY_ERROR` and names the module and the package. Add the package to `requirements.txt` and run again.
+
+### Case 4: Low disk space
+
+```bash
+odooupgrader --source /opt/odoo17_backup.zip --source-version 17.0 --version 18.0 \
+  --single-copy --postgres-version auto --jobs-dir /opt/odooupgrader-jobs
+```
+
+`--single-copy` keeps one working database and filestore, and writes one ZIP checkpoint after each version step. Older checkpoint payloads are pruned. It does not do an independent restore check.
+
+### Case 5: Backup with missing attachment files
+
+```bash
+odooupgrader --source /opt/odoo17_backup.zip --version 18.0 --allow-missing-attachments \
+  --postgres-version auto --jobs-dir /opt/odooupgrader-jobs
+```
+
+The default rejects a backup whose attachments point at missing files. This option allows missing files only. Unsafe paths and checksum mismatches still fail. The missing count is recorded in the checkpoint manifest.
+
+### Case 6: The upgrade failed, so find out why
+
+```bash
+odooupgrader --jobs-dir /opt/odooupgrader-jobs jobs                      # list jobs and states
+odooupgrader --jobs-dir /opt/odooupgrader-jobs status JOB_UUID           # state, stage, last error
+odooupgrader --jobs-dir /opt/odooupgrader-jobs diagnostics JOB_UUID --report
+```
+
+`--report` prints one readable report: summary, traceback, last log lines, migration steps and the paths of the full raw logs on this server. Use `diagnostics JOB_UUID --output ./failure.zip` to export the sanitized ZIP instead. Common first errors:
+
+| Error | Meaning and fix |
+| --- | --- |
+| `DEPENDENCY_ERROR` | A custom addon's Python package is missing from `requirements.txt` (Case 3). |
+| Docker build fails on `pip install` | A line in `requirements.txt` is not a real PyPI package, for example a standard-library name. Remove it and start a new job. |
+| `PackageNotFoundError` in the Odoo log | A package is declared by an addon but not installed in the image. Add it to `requirements.txt`. |
+| `DATABASE_RESTORE_FAILURE` | See the PostgreSQL notes below. Check `--postgres-version auto`. |
+| `NO_CHECKPOINT` | Nothing verified to resume from. Start a new job from the original backup. |
+
+### Case 7: Resume a failed or interrupted job
+
+```bash
+odooupgrader --jobs-dir /opt/odooupgrader-jobs resume JOB_UUID --dry-run   # read-only preview
+odooupgrader --jobs-dir /opt/odooupgrader-jobs resume JOB_UUID
+```
+
+- Failed **after** a version step finished (for example 17 to 18 done, 18 to 19 failed): resume restores the last verified checkpoint into a fresh database and continues.
+- Failed **before** the first checkpoint: resume works only if a verified pre-migration working database was kept. Otherwise start a new job from the original backup.
+- Failed while building the image, before restoring anything: start a new job.
+- A job that has no custom addons yet can add them: `resume JOB_UUID --extra-addons /path`. A job that already has addons cannot replace them on resume.
+- Changing the OpenUpgrade revision on resume needs the dry-run diff hash (see the runtime-correction example below).
+
+### Case 8: Run it so a closed terminal doesn't kill it
+
+Upgrades can run for hours. Use `tmux` or `screen`, and write a log file:
+
+```bash
+tmux new -s odoo-upgrade
+odooupgrader --source ... --version 18.0 --log-file /opt/upgrade.log --jobs-dir /opt/odooupgrader-jobs
+# detach: Ctrl-B then D;  reattach: tmux attach -t odoo-upgrade
+```
+
+### Case 9: Check disk use and clean up
+
+```bash
+odooupgrader --jobs-dir /opt/odooupgrader-jobs storage JOB_UUID
+```
+
+The tool never deletes jobs or Docker volumes by itself. Remove old ones yourself once you no longer need to resume them.
+
+## Reference
+
 `--extra-addons`, `--verbose`, `--log-file` and URL sources remain available. Python packages declared in custom addons' manifest `external_dependencies` must be listed in a `requirements.txt` at the root of the addons folder; the upgrade stops before any work if they are not. A custom-format dump can supply `--filestore /srv/backups/matching-filestore`. Sources are copied, never deleted. Installed custom modules need compatible sources/dependencies for **every** intermediate version; unsupported missing modules block verification. Official Odoo image Git revisions may be unavailable and are explicitly recorded as unknown; actual image IDs and dependency inventories are recorded.
 
 For a backup with known missing attachment files, add `--allow-missing-attachments` to a **new** upgrade command. The default rejects missing files. This option allows missing files only: unsafe attachment paths and size/checksum mismatches on present files still fail. The missing count is printed and recorded under `validation.attachments` in each checkpoint manifest (also included in the final ZIP). Missing files remain unavailable in the output and in Odoo after restore. The choice is stored with the job and reused on resume. A failure before the first checkpoint can resume only if a verified pre-migration working database was retained; otherwise start a new job from the original backup.
