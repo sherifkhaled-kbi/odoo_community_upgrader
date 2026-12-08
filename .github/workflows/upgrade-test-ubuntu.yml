@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
 
         scenario:
           - { type: "URL",   source_url: "https://sin1.contabostorage.com/d3aae27d651c48149e4a115494b0c2df:brbucket/backups/test/sample_odoo14.zip",  format: "zip",  target: "15.0" }
@@ -73,6 +73,7 @@ jobs:
           odooupgrader \
             --source "${{ steps.prep.outputs.source_arg }}" \
             --version "${{ matrix.scenario.target }}" \
+            --postgres-version auto \
             --verbose
 
       - name: Verify Output Files
